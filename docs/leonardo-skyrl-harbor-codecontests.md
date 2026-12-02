@@ -1,12 +1,13 @@
 # SkyRL + Harbor agentic GRPO on CodeContests for Prelude SFT, Leonardo GPUs + Modal sandboxes
 
-Status: **no completed training step yet.** On 2026-11-26 the smoke runs with `prelude-base@4eafcf9` got the whole
-path working (proxy chain, relay, Modal sandboxes through the proxy, vLLM and the trainer on the R535 driver, weight
-sync, agent turns). None reached a verifier: of the 32 trials in `cc-smoke2`, 16 failed on the Modal workspace's
-spend limit (`ResourceExhaustedError`), 10 on sandboxes Modal stopped when that limit was hit (`NotFoundError`), and 6
-filled the 16k context (`ContextLengthExceededError`). Startup took 16 of the debug queue's 30 minutes, so run the next
-smoke on the normal queue with `--time=01:00:00`. The model then changed to the SFT checkpoint below, which has not
-run yet.
+Status (2026-12-02): **runs end to end with the SFT model, but no reward yet.** The step-by-step guide and a log of
+everything done so far, including the helper scripts in `scripts/leonardo_cc/`, are in
+[LEONARDO_SKYRL_HARBOR_CODECONTESTS_GUIDE.md](LEONARDO_SKYRL_HARBOR_CODECONTESTS_GUIDE.md). The `prelude-base` smoke
+(2026-11-26) failed on the Modal workspace's spend limit (`ResourceExhaustedError`, `NotFoundError`) and on context
+length. The SFT smoke `cc-smoke3`, run once that limit was raised, had all 8 verified trials score 0: 51% of turns
+failed `terminus-2`'s JSON parser, and the first reply hit the 4,096-token turn cap. `cc-probe32k` (8,192 tokens per
+turn, 32k context, 16 attempts per task) also scored 0 on all 128 trials, 76 of them ending at the 1,200 s trial
+timeout (guide, Part E).
 
 This trains `openeurollm/Prelude-SFT-Propella-Excellent-v0.2` at `5daebfa` (9B, Qwen3 architecture, 262,144
 positions; `prelude-anneal300b-256k-rope20m-cont@47a42eb` fine-tuned on `Propella-Excellent-SFT` with `/think` and
@@ -64,7 +65,8 @@ shell keystrokes, Harbor runs them in the sandbox and returns the terminal outpu
 
 ## Run it
 
-All commands on a Leonardo login node, from `$OELLM_WORK/oellm-rlvr` with the `OELLM_*` variables set.
+All commands on a Leonardo login node, from `$OELLM_WORK/oellm-rlvr` with the `OELLM_*` variables set. The guide
+wraps steps 2-4 in `scripts/leonardo_cc/submit.sh`, which also checks Modal and the proxy first; prefer it.
 
 ```bash
 cd $OELLM_WORK/oellm-rlvr && mkdir -p logs
@@ -76,9 +78,9 @@ cd $OELLM_WORK/oellm-rlvr && mkdir -p logs
 sbatch -A $OELLM_ACCOUNT --export=ALL scripts/leonardo_skyrl_harbor_setup.sbatch
 # 2. start the proxy chain (keeps itself alive while a skyrl-cc-modal job is queued or running)
 sbatch -A $OELLM_ACCOUNT --export=ALL scripts/leonardo_modal_proxy.sbatch
-# 3. two-step smoke on the debug queue (4 tasks x 4 trials)
+# 3. two-step smoke (4 tasks x 4 trials); normal queue, startup alone takes ~16 min of the debug queue's 30
 MAX_STEPS=2 TRAIN_BATCH=4 N_SAMPLES=4 RUN_NAME=cc-smoke \
-  sbatch -A $OELLM_ACCOUNT --qos=boost_qos_dbg --time=00:30:00 --export=ALL scripts/leonardo_skyrl_harbor_codecontests.sbatch
+  sbatch -A $OELLM_ACCOUNT --time=01:00:00 --export=ALL scripts/leonardo_skyrl_harbor_codecontests.sbatch
 # 4. the run: 32 tasks x 8 trials per step, one epoch = 301 steps; resubmit the same command to resume
 sbatch -A $OELLM_ACCOUNT --export=ALL scripts/leonardo_skyrl_harbor_codecontests.sbatch
 # stop the proxy chain when done
